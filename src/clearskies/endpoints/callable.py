@@ -344,9 +344,11 @@ class Callable(Endpoint):
 
     def documentation(self) -> list[autodoc.request.Request]:
         output_schema = self.output_schema if self.output_schema else self.model_class
-        nice_model = string.camel_case_to_words(output_schema.__name__)
+        # a Callable may have neither (e.g. it returns plain data), and then there is no model to name
+        model_name = output_schema.__name__ if output_schema else ""
+        nice_model = string.camel_case_to_words(model_name)
 
-        schema_model_name = string.camel_case_to_snake_case(output_schema.__name__)
+        schema_model_name = string.camel_case_to_snake_case(model_name)
         output_data_schema = (
             self.documentation_data_schema(output_schema, self.readable_column_names)
             if self.readable_column_names
