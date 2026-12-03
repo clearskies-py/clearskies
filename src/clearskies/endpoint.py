@@ -1020,18 +1020,28 @@ class Endpoint(
     @property
     def searchable_columns(self) -> dict[str, Column]:
         if self._searchable_columns is None:
-            # relationship references like "category.name" belong to the "category" column
-            names = [name.split(".")[0] for name in self.searchable_column_names]
-            self._searchable_columns = {name: self.columns[name] for name in names}
+            self._searchable_columns = self._columns_by_name(self.searchable_column_names)
         return self._searchable_columns
 
     @property
     def sortable_columns(self) -> dict[str, Column]:
         if self._sortable_columns is None:
-            # relationship references like "category.name" belong to the "category" column
-            names = [name.split(".")[0] for name in self.sortable_column_names]
-            self._sortable_columns = {name: self.columns[name] for name in names}
+            self._sortable_columns = self._columns_by_name(self.sortable_column_names)
         return self._sortable_columns
+
+    def _columns_by_name(self, column_names: list[str]) -> dict[str, Column]:
+        # relationship references like "category.name" belong to the "category" column
+        columns = {}
+        for column_name in column_names:
+            [relationship_column_name, column_name] = self.unpack_column_name_with_relationship(column_name)
+            name = relationship_column_name or column_name
+            columns[name] = self.columns[name]
+        return columns
+
+    def unpack_column_name_with_relationship(self, column_name: str) -> list[str]:
+        if "." not in column_name:
+            return ["", column_name]
+        return column_name.split(".", 1)
 
     def get_request_data(self, input_output: InputOutput, required=True) -> dict[str, Any]:
         if not input_output.request_data:
