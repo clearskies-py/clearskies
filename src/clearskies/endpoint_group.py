@@ -22,8 +22,12 @@ class EndpointGroup(
     An endpoint group brings endpoints together: it basically handles routing.
 
     The endpoint group accepts a list of endpoints/endpoint groups and routes requests to them.  You can set a URL for
-    the endpoint group, and this becomes a URL prefix for all of the endpoints under it.  Note that all routing is
-    greedy, which means you want to put endpoints with more specific URLs first.  Here's an example of how
+    the endpoint group, and this becomes a URL prefix for all of the endpoints under it.  The order of the endpoints
+    usually doesn't matter: a request goes to the endpoint whose URL fully matches it.  If more than one endpoint
+    matches, the most specific URL wins: at the first path segment where the URLs differ, a literal (`special`) beats
+    a routing parameter (`:id`), and exact ties go to the endpoint listed first.  If no endpoint matches, the first
+    nested endpoint group whose URL prefix matches gets the request, so that its authentication still runs before
+    the 404.  Here's an example of how
     you can use them to build a fully functional API that manages both users and companies.  Each individual
     endpoint is defined for the purpose of the example, but note that in practice you could accomplish this same
     thing with much less code by using the RestfulApi endpoint:
@@ -282,17 +286,59 @@ class EndpointGroup(
         for endpoint in self.endpoints:
             endpoint.add_url_prefix(prefix)
 
-    def matches_request(self, input_output: InputOutput, allow_partial=True) -> bool:
-        """Whether or not we can handle an incoming request based on URL and request method."""
+    def matches_url_prefix(self, input_output: InputOutput) -> bool:
+        """Whether the start of the incoming URL matches the URL of this endpoint group."""
         expected_url = self.url.strip("/")
-        incoming_url = input_output.get_full_path().strip("/")
-        if expected_url or incoming_url:
-            matches, routing_data = routing.match_route(expected_url, incoming_url, allow_partial=allow_partial)
-            if not matches:
-                return False
+        if not expected_url:
+            return True
+        matches, _ = routing.match_route(expected_url, input_output.get_full_path(), allow_partial=True)
+        return matches
+
+    def matches_request(self, input_output: InputOutput, allow_partial=True) -> bool:
+        """
+        Whether one of our endpoints fully matches the request (URL and request method).
+
+        Routing itself uses `select_endpoint`, which may still send an unmatched request to this group (see there).
+        """
+        if not self.matches_url_prefix(input_output):
+            return False
         # Matching our url prefix isn't enough: a sibling endpoint may own a nested route under it (e.g.
         # `/users/:user_id/posts` next to `/users`), so we only claim the request if one of our endpoints does.
         return any(endpoint.matches_request(input_output) for endpoint in self.endpoints)
+
+    def select_endpoint(self, input_output: InputOutput) -> Endpoint | EndpointGroup | None:
+        """
+        Pick the endpoint (or endpoint group) that should handle the request.
+
+        Among the endpoints that fully match the request, the most specific URL wins (see `routing.specificity`), and
+        ties go to the one listed first.  If nothing fully matches, the most specific endpoint group whose URL prefix
+        matches gets the request, so that its authentication still runs and unknown URLs under it don't reveal
+        themselves with a 404 to unauthenticated clients.
+        """
+        selected = fallback = None
+        selected_rank: tuple[int, ...] = ()
+        fallback_rank: tuple[int, ...] = ()
+        for endpoint in self.endpoints:
+            if isinstance(endpoint, EndpointGroup):
+                # none of a group's endpoints can match if its prefix doesn't, so skip checking them
+                if not endpoint.matches_url_prefix(input_output):
+                    continue
+                # a group without a url of its own claims no prefix, so it never becomes the fallback
+                rank = routing.specificity(endpoint.url)
+                if endpoint.url.strip("/") and (fallback is None or rank > fallback_rank):
+                    fallback, fallback_rank = endpoint, rank
+                leaves = endpoint.all_endpoints()
+            else:
+                leaves = [endpoint]
+            # without url support every endpoint matches, so keep list order instead of ranking urls nobody sent
+            ranks = [
+                routing.specificity(leaf.url) if input_output.supports_url else ()
+                for leaf in leaves
+                if leaf.matches_request(input_output)
+            ]
+            if ranks and (selected is None or max(ranks) > selected_rank):
+                selected, selected_rank = endpoint, max(ranks)
+        return selected if selected is not None else fallback
 
     def populate_routing_data(self, input_output: InputOutput) -> Any:
         # Handle CORS preflight here, before End.__call__ runs authentication.
@@ -306,11 +352,11 @@ class EndpointGroup(
                 self.endpoints_initialized = True
                 for endpoint in self.endpoints:
                     endpoint.injectable_properties(self.di)
-            for endpoint in self.endpoints:
-                if endpoint.matches_request(input_output):
-                    self.add_response_headers(input_output)
-                    return endpoint(input_output)
-            return self.error(input_output, "Not Found", 404)
+            endpoint = self.select_endpoint(input_output)
+            if endpoint is None:
+                return self.error(input_output, "Not Found", 404)
+            self.add_response_headers(input_output)
+            return endpoint(input_output)
         # only endpoints (not the endpoint group) can handle this because the endpoint group doesn't have the full url
         return None
 
@@ -320,14 +366,8 @@ class EndpointGroup(
             for endpoint in self.endpoints:
                 endpoint.injectable_properties(self.di)
 
-        has_match = False
-        for endpoint in self.endpoints:
-            if not endpoint.matches_request(input_output):
-                continue
-            has_match = True
-            break
-
-        if not has_match:
+        endpoint = self.select_endpoint(input_output)
+        if endpoint is None:
             return self.error(input_output, "Not Found", 404)
 
         self.add_response_headers(input_output)

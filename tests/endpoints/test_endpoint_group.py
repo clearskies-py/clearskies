@@ -1,3 +1,7 @@
+import json
+import os
+from unittest import mock
+
 import clearskies
 from clearskies import columns
 from clearskies.contexts import Context
@@ -277,3 +281,286 @@ class EndpointGroupTest(TestBase):
 
         status, _, _ = context(url="/companies/1/unknown")
         assert status == 404
+
+
+def named(name, url, **kwargs):
+    """Build a Callable that responds with its own name, so tests can see which endpoint handled the request."""
+    return clearskies.endpoints.Callable(lambda: name, url=url, **kwargs)
+
+
+class EndpointGroupRoutingTest(TestBase):
+    """Routing must not depend on list order: full matches only, the most specific URL wins, ties go to list order."""
+
+    def route(self, endpoints, url, request_method="GET", **kwargs):
+        status, response, headers = Context(clearskies.EndpointGroup(endpoints))(
+            url=url, request_method=request_method, **kwargs
+        )
+        return status, response.get("data") if isinstance(response, dict) else response, headers
+
+    def test_overlapping_group_prefixes_work_in_any_order(self):
+        def groups():
+            return [
+                clearskies.EndpointGroup([named("a-child", "child")], url="parent/:parent_id"),
+                clearskies.EndpointGroup([named("b-report", "report")], url="parent/special"),
+            ]
+
+        for order in (lambda g: g, lambda g: g[::-1]):
+            assert self.route(order(groups()), "/parent/special/child")[:2] == (200, "a-child")
+            assert self.route(order(groups()), "/parent/special/report")[:2] == (200, "b-report")
+            assert self.route(order(groups()), "/parent/7/child")[:2] == (200, "a-child")
+            assert self.route(order(groups()), "/parent/7/report")[0] == 404
+
+    def test_literal_beats_routing_parameter_in_any_order(self):
+        def groups():
+            return [
+                clearskies.EndpointGroup([named("a-report", "report")], url="parent/:parent_id"),
+                clearskies.EndpointGroup([named("b-report", "report")], url="parent/special"),
+            ]
+
+        for order in (lambda g: g, lambda g: g[::-1]):
+            assert self.route(order(groups()), "/parent/special/report")[:2] == (200, "b-report")
+            assert self.route(order(groups()), "/parent/7/report")[:2] == (200, "a-report")
+
+    def test_groups_are_ranked_by_their_endpoints_not_their_prefix(self):
+        def groups():
+            return [
+                clearskies.EndpointGroup([named("p-report", "report")], url="parent/:parent_id"),
+                clearskies.EndpointGroup([named("q-report", "special/report")], url="parent"),
+            ]
+
+        for order in (lambda g: g, lambda g: g[::-1]):
+            assert self.route(order(groups()), "/parent/special/report")[:2] == (200, "q-report")
+            assert self.route(order(groups()), "/parent/7/report")[:2] == (200, "p-report")
+
+    def test_exact_tie_goes_to_first_listed(self):
+        assert self.route([named("first", "items/:id"), named("second", "items/{item_id}")], "/items/5")[1] == "first"
+        assert self.route([named("second", "items/{item_id}"), named("first", "items/:id")], "/items/5")[1] == "second"
+
+    def test_endpoints_only_match_the_full_url(self):
+        for endpoints in ([named("a", "a"), named("a-b", "a/b")], [named("a-b", "a/b"), named("a", "a")]):
+            assert self.route(endpoints, "/a")[1] == "a"
+            assert self.route(endpoints, "/a/b")[1] == "a-b"
+            assert self.route(endpoints, "/a/b/c")[0] == 404
+
+    def test_request_method_is_part_of_matching(self):
+        endpoints = [
+            named("create-special", "items/special", request_methods=["POST"]),
+            named("get", "items/:id"),
+            named("delete", "items/:id", request_methods=["DELETE"]),
+        ]
+        assert self.route(endpoints, "/items/5")[1] == "get"
+        assert self.route(endpoints, "/items/5", request_method="DELETE")[1] == "delete"
+        assert self.route(endpoints, "/items/special", request_method="POST")[1] == "create-special"
+        # The literal route doesn't accept GET, so the parameter route gets it.
+        assert self.route(endpoints, "/items/special")[1] == "get"
+        assert self.route(endpoints, "/items/special", request_method="PATCH")[0] == 404
+
+    def test_unknown_url_under_protected_group_requires_authentication(self):
+        def endpoints():
+            return [
+                clearskies.EndpointGroup(
+                    [named("companies", "companies")],
+                    url="admin",
+                    authentication=clearskies.authentication.SecretBearer(environment_key="MY_SECRET"),
+                ),
+                named("health", "health"),
+            ]
+
+        token = {"Authorization": "supersecret"}
+        with mock.patch.dict(os.environ, {"MY_SECRET": "supersecret"}):
+            assert self.route(endpoints(), "/admin/secret-thing")[0] == 401
+            assert self.route(endpoints(), "/admin/companies")[0] == 401
+            assert self.route(endpoints(), "/admin/companies", request_headers=token)[:2] == (200, "companies")
+            assert self.route(endpoints(), "/admin/secret-thing", request_headers=token)[0] == 404
+            assert self.route(endpoints(), "/admin/secret-thing", request_method="OPTIONS")[0] == 404
+            assert self.route(endpoints(), "/health")[:2] == (200, "health")
+            assert self.route(endpoints(), "/nonsense")[0] == 404
+
+    def test_fallback_goes_to_the_most_specific_group_in_any_order(self):
+        def groups():
+            return [
+                clearskies.EndpointGroup([named("a-child", "child")], url="parent/:parent_id"),
+                clearskies.EndpointGroup(
+                    [named("b-report", "report")], url="parent/special", authentication=self.bearer()
+                ),
+            ]
+
+        with mock.patch.dict(os.environ, {"MY_SECRET": "supersecret"}):
+            for order in (lambda g: g, lambda g: g[::-1]):
+                assert self.route(order(groups()), "/parent/special/unknown")[0] == 401
+                assert self.route(order(groups()), "/parent/7/unknown")[0] == 404
+
+    def test_group_without_url_is_still_searched(self):
+        for endpoints in (
+            lambda: [clearskies.EndpointGroup([named("inner", "inner")]), named("outer", "outer")],
+            lambda: [named("outer", "outer"), clearskies.EndpointGroup([named("inner", "inner")])],
+        ):
+            assert self.route(endpoints(), "/inner")[:2] == (200, "inner")
+            assert self.route(endpoints(), "/outer")[:2] == (200, "outer")
+            assert self.route(endpoints(), "/unknown")[0] == 404
+
+    def test_preflight_reaches_the_endpoint_that_handles_the_request(self):
+        for endpoints in (
+            lambda: [named("public", "items/:id"), named("secret", "items/special", authentication=self.bearer())],
+            lambda: [named("secret", "items/special", authentication=self.bearer()), named("public", "items/:id")],
+        ):
+            _, _, headers = self.route(endpoints(), "/items/special", request_method="OPTIONS")
+            assert headers.get("access-control-allow-headers") == "Authorization"
+            _, _, headers = self.route(endpoints(), "/items/5", request_method="OPTIONS")
+            assert headers.get("access-control-allow-headers") is None
+
+    def test_restful_api_with_literal_sibling_in_any_order(self):
+        class Item(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = columns.Integer()
+            name = columns.String()
+
+        def endpoints():
+            return [
+                clearskies.endpoints.RestfulApi(
+                    model_class=Item,
+                    url="items",
+                    readable_column_names=["id", "name"],
+                    writeable_column_names=[],
+                    sortable_column_names=["id"],
+                    searchable_column_names=["id"],
+                    default_sort_column_name="id",
+                    read_only=True,
+                ),
+                named("summary", "items/summary"),
+            ]
+
+        for order in (lambda e: e, lambda e: e[::-1]):
+            assert self.route(order(endpoints()), "/items/summary")[:2] == (200, "summary")
+            assert self.route(order(endpoints()), "/items")[:2] == (200, [])
+
+    def route_without(self, endpoints, url="", **flags):
+        """Route a request whose input turns off url and/or request method support, like the AWS Lambda inputs."""
+        input_output = clearskies.input_outputs.Programmatic(url=url)
+        for flag, value in flags.items():
+            setattr(input_output, flag, value)
+        status, response, _ = Context(clearskies.EndpointGroup(endpoints)).execute_application(input_output)
+        return status, response.get("data") if isinstance(response, dict) else response
+
+    def test_url_without_request_method_ignores_methods_but_still_ranks(self):
+        def endpoints():
+            return [
+                named("delete", "items/:id", request_methods=["DELETE"]),
+                named("get", "items/:id"),
+                named("summary", "items/summary", request_methods=["POST"]),
+            ]
+
+        assert self.route_without(endpoints(), "/items/5", supports_request_method=False) == (200, "delete")
+        assert self.route_without(endpoints(), "/items/summary", supports_request_method=False) == (200, "summary")
+        assert self.route_without(endpoints()[::-1], "/items/5", supports_request_method=False) == (200, "get")
+
+    def test_prefix_matching_endpoint_loses_to_a_full_match_in_any_order(self):
+        class PrefixCallable(clearskies.endpoints.Callable):
+            """Matches by prefix and routes internally, like the akeyless producer's NoInput endpoint."""
+
+            def matches_request(self, input_output, allow_partial=False):
+                return super().matches_request(input_output, allow_partial=True)
+
+            def populate_routing_data(self, input_output):
+                return None
+
+        for endpoints in (
+            lambda: [PrefixCallable(lambda: "prefix", url="vendor"), named("exact", "vendor/sync/create")],
+            lambda: [named("exact", "vendor/sync/create"), PrefixCallable(lambda: "prefix", url="vendor")],
+        ):
+            assert self.route(endpoints(), "/vendor/sync/create")[:2] == (200, "exact")
+            assert self.route(endpoints(), "/vendor/sync/rotate")[:2] == (200, "prefix")
+
+    def test_fallback_reaches_a_protected_group_two_levels_down(self):
+        def endpoints():
+            return [
+                clearskies.EndpointGroup(
+                    [
+                        clearskies.EndpointGroup(
+                            [named("daily", "daily")], url="reports", authentication=self.bearer()
+                        ),
+                        named("dashboard", "dashboard"),
+                    ],
+                    url="admin",
+                ),
+            ]
+
+        token = {"Authorization": "supersecret"}
+        with mock.patch.dict(os.environ, {"MY_SECRET": "supersecret"}):
+            assert self.route(endpoints(), "/admin/reports/unknown")[0] == 401
+            assert self.route(endpoints(), "/admin/reports/unknown", request_headers=token)[0] == 404
+            assert self.route(endpoints(), "/admin/reports/daily", request_headers=token)[:2] == (200, "daily")
+            assert self.route(endpoints(), "/admin/unknown")[0] == 404
+            assert self.route(endpoints(), "/admin/dashboard")[:2] == (200, "dashboard")
+
+    def test_tie_between_groups_goes_to_first_listed(self):
+        def groups():
+            return [
+                clearskies.EndpointGroup([named("first", ":id")], url="things"),
+                clearskies.EndpointGroup([named("second", ":name")], url="things"),
+            ]
+
+        assert self.route(groups(), "/things/5")[1] == "first"
+        assert self.route(groups()[::-1], "/things/5")[1] == "second"
+
+    def test_schema_endpoint_wins_over_routing_parameter_in_any_order(self):
+        class Item(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = columns.Integer()
+            name = columns.String()
+
+        def endpoints():
+            return [
+                clearskies.endpoints.Get(model_class=Item, url=":id", readable_column_names=["id", "name"]),
+                clearskies.endpoints.Schema(url="schema"),
+            ]
+
+        for order in (lambda e: e, lambda e: e[::-1]):
+            status, response, _ = Context(clearskies.EndpointGroup(order(endpoints())), classes=[Item])(url="/schema")
+            assert status == 200
+            assert "openapi" in json.loads(response)
+
+    def test_root_url(self):
+        for endpoints in (
+            lambda: [named("root", ""), named("items", "items")],
+            lambda: [named("items", "items"), named("root", "")],
+        ):
+            assert self.route(endpoints(), "/")[:2] == (200, "root")
+            assert self.route(endpoints(), "")[:2] == (200, "root")
+            assert self.route(endpoints(), "/items")[:2] == (200, "items")
+
+    def test_without_url_support_the_first_endpoint_wins(self):
+        """Queue-style inputs (e.g. SNS/SQS without a url) match every endpoint, so ranking urls must not reorder."""
+        for endpoints in (
+            lambda: [named("param", "items/:id"), named("literal", "items/summary")],
+            lambda: [named("short", "a"), named("long", "a/b")],
+        ):
+            first = endpoints()[0].to_call()
+            assert self.route_without(endpoints(), supports_url=False, supports_request_method=False) == (200, first)
+
+    def test_head_is_routed_like_get(self):
+        handled = []
+
+        def endpoints():
+            def recorder(name, url, **kwargs):
+                return clearskies.endpoints.Callable(lambda: handled.append(name) or name, url=url, **kwargs)
+
+            return [
+                recorder("create-special", "items/special", request_methods=["POST"]),
+                recorder("get", "items/:id"),
+                recorder("summary", "items/summary"),
+            ]
+
+        for order in (lambda e: e, lambda e: e[::-1]):
+            handled.clear()
+            assert self.route(order(endpoints()), "/items/summary", request_method="HEAD")[:2] == (200, "")
+            assert self.route(order(endpoints()), "/items/special", request_method="HEAD")[:2] == (200, "")
+            assert self.route(order(endpoints()), "/items/special/x", request_method="HEAD")[0] == 404
+            assert handled == ["summary", "get"]
+
+    def bearer(self):
+        return clearskies.authentication.SecretBearer(environment_key="MY_SECRET")
