@@ -562,5 +562,83 @@ class EndpointGroupRoutingTest(TestBase):
             assert self.route(order(endpoints()), "/items/special/x", request_method="HEAD")[0] == 404
             assert handled == ["summary", "get"]
 
+    def test_route_in_order_lets_list_order_decide(self):
+        def groups(**kwargs):
+            return clearskies.EndpointGroup(
+                [
+                    clearskies.EndpointGroup(
+                        [named("a-child", "child"), named("a-report", "report")], url="parent/:parent_id"
+                    ),
+                    clearskies.EndpointGroup(
+                        [named("b-report", "report")], url="parent/special", authentication=self.bearer()
+                    ),
+                ],
+                **kwargs,
+            )
+
+        def route(group, url):
+            status, response, _ = Context(group)(url=url)
+            return status, response.get("data")
+
+        with mock.patch.dict(os.environ, {"MY_SECRET": "supersecret"}):
+            # by default the literal wins, and the fallback goes to the most specific (protected) group
+            assert route(groups(), "/parent/special/report")[0] == 401
+            assert route(groups(), "/parent/special/unknown")[0] == 401
+            # in order, the first full match and the first prefix group win instead
+            assert route(groups(route_in_order=True), "/parent/special/report") == (200, "a-report")
+            assert route(groups(route_in_order=True), "/parent/special/unknown")[0] == 404
+            # only full matches count either way, so a route the first group doesn't have still reaches the second
+            assert route(groups(route_in_order=True), "/parent/special/child") == (200, "a-child")
+
+    def test_restful_api_passes_route_in_order_on(self):
+        class Item(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = columns.Integer()
+
+        def api(**kwargs):
+            return clearskies.endpoints.RestfulApi(
+                model_class=Item,
+                url="items",
+                readable_column_names=["id"],
+                writeable_column_names=[],
+                sortable_column_names=["id"],
+                searchable_column_names=["id"],
+                default_sort_column_name="id",
+                **kwargs,
+            )
+
+        assert api().route_in_order is False
+        assert api(route_in_order=True).route_in_order is True
+
+    def test_routing_decisions_are_logged_at_debug_level(self):
+        logger = "clearskies.endpoint_group.EndpointGroup"
+
+        def endpoints():
+            return [
+                named("first", "items/:id"),
+                named("second", "items/{item_id}"),
+                named("summary", "items/summary"),
+                clearskies.EndpointGroup([named("companies", "companies")], url="admin", authentication=self.bearer()),
+            ]
+
+        with mock.patch.dict(os.environ, {"MY_SECRET": "supersecret"}), self.assertLogs(logger, level="DEBUG") as logs:
+            self.route(endpoints(), "/items/summary")
+            self.route(endpoints(), "/items/5")
+            self.route(endpoints(), "/admin/unknown")
+            self.route(endpoints(), "/nonsense")
+        assert logs.output == [
+            f"DEBUG:{logger}:Routing GET /items/summary to Callable at /items/summary",
+            f"DEBUG:{logger}:Routing GET /items/5 to Callable at /items/:id"
+            " (tied with Callable at /items/{item_id}; kept list order)",
+            f"DEBUG:{logger}:No endpoint matches GET /admin/unknown;"
+            " sending it to EndpointGroup at /admin so its authentication runs",
+            f"DEBUG:{logger}:No endpoint matches GET /nonsense",
+        ]
+
+        with self.assertNoLogs(logger, level="INFO"):
+            self.route(endpoints(), "/items/5")
+
     def bearer(self):
         return clearskies.authentication.SecretBearer(environment_key="MY_SECRET")
