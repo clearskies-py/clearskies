@@ -4,7 +4,10 @@ description = "A framework for building backends in the cloud"
 version = "2.2.1"
 license = "MIT"
 readme = "./README.md"
-authors = [{name = "Conor Mancone", email = "cmancone@gmail.com"}]
+authors = [
+    {name = "Conor Mancone", email = "cmancone@gmail.com"},
+    {name = "Tom Nijboer", email = "1508631+tnijboer@users.noreply.github.com"},
+]
 requires-python = '>=3.11,<4.0'
 dependencies = ["certifi>=2026.10.19", 'dateparser (>=1.1.8,<2.0.0)', 'requests (>=2.31.0,<3.0.0)', 'typing-extensions (>=4.12.0,<5.0.0) ; python_version >= "3.10" and python_version < "3.11"', 'wrapt (>=1.16.0,<2.0.0)']
 classifiers = [
