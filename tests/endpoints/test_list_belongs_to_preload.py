@@ -69,7 +69,7 @@ class ListBelongsToPreloadTest(TestBase):
             "categories_category_id.name AS categories_category_id_name "
             "FROM `products` LEFT JOIN categories as categories_category_id "
             "on categories_category_id.id=products.category_id "
-            "ORDER BY `products`.`id` ASC LIMIT 0, 50",
+            "ORDER BY `products`.`id` ASC LIMIT 50 OFFSET 0",
             "SELECT COUNT(*) AS count FROM `products` ",
         ]
 
