@@ -379,11 +379,6 @@ class List(Endpoint):
     def check_search_in_request_data(self, request_data: dict[str, Any], query_parameters: dict[str, Any]):
         return None
 
-    def unpack_column_name_with_relationship(self, column_name: str) -> list[str]:
-        if "." not in column_name:
-            return ["", column_name]
-        return column_name.split(".", 1)
-
     def resolve_references_for_query(self, column_name: str) -> list[str | None]:
         """
         Take the column name and returns the name and table.
