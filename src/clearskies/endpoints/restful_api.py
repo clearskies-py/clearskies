@@ -324,6 +324,7 @@ class RestfulApi(EndpointGroup):
         authentication: Authentication = Public(),
         authorization: Authorization = Authorization(),
         input_errors_status_code: int = 200,
+        route_in_order: bool = False,
     ):
         self.finalize_and_validate_configuration()
 
@@ -434,4 +435,5 @@ class RestfulApi(EndpointGroup):
             authentication=authentication,
             authorization=authorization,
             input_errors_status_code=input_errors_status_code,
+            route_in_order=route_in_order,
         )
