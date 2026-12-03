@@ -18,9 +18,9 @@ class Schema(Endpoint):
     The schema endpoint must always be attached to an endpoint group.  It will document all endpoints
     attached to its parent endpoint group.
 
-    Keep in mind that the routing in the endpoint group is greedy and goes from top-down.  As a result,
-    since the schema endpoint (typically) has a specific URL, it's usually best for it to be at the top
-    of your endpoint list.  The following example builds an application with two endpoint groups, each
+    The endpoint group sends each request to the most specific matching URL, so the schema endpoint (which
+    typically has a literal URL like `schema`) wins over a routing parameter like `:id` no matter where it
+    is listed.  The following example builds an application with two endpoint groups, each
     of which has a schema endpoint:
 
     ```python
