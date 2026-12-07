@@ -70,7 +70,7 @@ class ListBelongsToPreloadTest(TestBase):
             "FROM `products` LEFT JOIN categories as categories_category_id "
             "on categories_category_id.id=products.category_id "
             "ORDER BY `products`.`id` ASC LIMIT 50 OFFSET 0",
-            "SELECT COUNT(*) AS count FROM `products` ",
+            "SELECT COUNT(*) AS count FROM `products`",
         ]
 
     def test_sort_join_is_reused(self):
