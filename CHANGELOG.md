@@ -5,9 +5,59 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-07
+
+### Added
+- Add route_in_order and log routing decisions in [#132](https://github.com/clearskies-py/clearskies/pull/132)
+- Add Tom Nijboer as author in [#134](https://github.com/clearskies-py/clearskies/pull/134)
+
+### Changed
+- Build count query via as_kwargs instead of copy
+- Replace wrapt with functools.wraps in [#121](https://github.com/clearskies-py/clearskies/pull/121)
+- Drop typing-extensions marker that never applies
+- Route to the most specific matching endpoint
+- Share routing data validation in Endpoint
+- Reuse unpack_column_name_with_relationship in [#129](https://github.com/clearskies-py/clearskies/pull/129)
+- Send X-Total-Count and answer HEAD requests in [#133](https://github.com/clearskies-py/clearskies/pull/133)
+- Advertise the next page in a Link header
+
+### Fixed
+- Expect count SQL without trailing space in [#128](https://github.com/clearskies-py/clearskies/pull/128)
+- Keep LEFT joins in count when a condition uses them
+- Avoid KeyError on concurrent memory cache removal in [#122](https://github.com/clearskies-py/clearskies/pull/122)
+- Key akeyless cache by json_path
+- Harden jwks token and key handling
+- Compare bearer secrets in constant time
+- Round-trip include_microseconds values correctly in [#123](https://github.com/clearskies-py/clearskies/pull/123)
+- Store aware values in the column timezone
+- Compute is_required and is_unique from validators
+- Run pre_save again only when data changed
+- Keep request state per request with a context variable in [#124](https://github.com/clearskies-py/clearskies/pull/124)
+- Document callables that have no model or output schema in [#135](https://github.com/clearskies-py/clearskies/pull/135)
+- Let nested routes reach endpoints listed after their parent
+- Expect LIMIT ... OFFSET in belongs-to preload query in [#126](https://github.com/clearskies-py/clearskies/pull/126)
+- Allow PUT, QUERY and HEAD request methods
+- Build wsgi path as script name then path info
+- Save request data under internal column names
+- Unpack sort table and column in the right order
+- Default list searchable columns to an empty list
+- Return client errors for bad advanced search input
+- Search SimpleSearch on related columns
+- Use LIMIT ... OFFSET in CursorBackend queries in [#125](https://github.com/clearskies-py/clearskies/pull/125)
+- Make the PostgreSQL cursor build valid connections
+- Stop MemoryBackend from wiping tables on construction
+- Parse NOT IN lists and support them in MemoryBackend
+- Escape record ids and routing values in API URLs
+- Keep autocommit on when env var is unset
+- Load belongs-to parents with the list query in [#127](https://github.com/clearskies-py/clearskies/pull/127)
+- Make SecretsBackend usable and export it in [#130](https://github.com/clearskies-py/clearskies/pull/130)
+- Document ManyToManyIds without dependency injection in [#131](https://github.com/clearskies-py/clearskies/pull/131)
+- Akeyless paramaters for for predefined auth methods
+
 ## [2.2.1] - 2026-10-20
 
 ### Changed
+- Bump version to v2.2.1 by @github-actions[bot]
 - Update dependencies and require certifi 2026.10.19
 
 ### Fixed
@@ -1588,6 +1638,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * @ made their first contribution
 * @tnijboer made their first contribution
 * @conormancone-cimpress made their first contribution
+[2.3.0]: https://github.com/clearskies-py/clearskies/compare/v2.2.1..v2.3.0
 [2.2.1]: https://github.com/clearskies-py/clearskies/compare/v2.2.0..v2.2.1
 [2.2.0]: https://github.com/clearskies-py/clearskies/compare/v2.1.15..v2.2.0
 [2.1.15]: https://github.com/clearskies-py/clearskies/compare/v2.1.14..v2.1.15
