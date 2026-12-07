@@ -47,6 +47,20 @@ def match_route(expected_route, incoming_route, allow_partial=False) -> tuple[bo
     return (True, routing_data)
 
 
+def specificity(route: str) -> tuple[int, ...]:
+    """
+    Rank a route for picking between routes that match the same URL: higher is more specific.
+
+    Each segment scores 1 for a literal and 0 for a routing parameter, so comparing the tuples means the first
+    segment where two routes differ decides, and a literal beats a parameter there:
+
+    ```python
+    routing.specificity("a/special") > routing.specificity("a/:id")  # True
+    ```
+    """
+    return tuple(0 if part[:1] in (":", "{") else 1 for part in route.strip("/").split("/"))
+
+
 def extract_url_parameter_name_map(url: str) -> dict[str, int]:
     """
     Create a map to help match URLs with routing parameters.

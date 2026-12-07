@@ -274,7 +274,7 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(path)
+            cached_value = self.cache.get(self._cache_key(path, json_path))
             if cached_value is not None:
                 return cached_value
 
@@ -300,9 +300,9 @@ class Akeyless(secrets.Secrets):
         # Dispatch to the appropriate getter based on the determined kind
         match kind.lower():
             case "dynamic_secret":
-                return str(self.get_dynamic_secret(path, json_path=json_path, args=args, refresh=True))
+                return self._to_str(self.get_dynamic_secret(path, json_path=json_path, args=args, refresh=True))
             case "rotated_secret":
-                return str(self.get_rotated_secret(path, json_path=json_path, args=args, refresh=True))
+                return self._to_str(self.get_rotated_secret(path, json_path=json_path, args=args, refresh=True))
             case "static_secret":
                 return self.get_static_secret(
                     path, json_path=json_path, silent_if_not_found=silent_if_not_found, refresh=True
@@ -330,7 +330,7 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(path)
+            cached_value = self.cache.get(self._cache_key(path, json_path))
             if cached_value is not None:
                 return cached_value
 
@@ -355,7 +355,7 @@ class Akeyless(secrets.Secrets):
 
         # Store in cache if configured and we got a value
         if value and self.cache:
-            self.cache.set(path, value)
+            self.cache.set(self._cache_key(path, json_path), value)
 
         return value
 
@@ -379,7 +379,7 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(path)
+            cached_value = self.cache.get(self._cache_key(path, json_path))
             if cached_value is not None:
                 return cached_value
 
@@ -402,7 +402,7 @@ class Akeyless(secrets.Secrets):
         # Store in cache if configured and we got a value
         if value and self.cache:
             cache_value = value if isinstance(value, str) else json.dumps(value)
-            self.cache.set(path, cache_value)
+            self.cache.set(self._cache_key(path, json_path), cache_value)
 
         return value
 
@@ -427,7 +427,7 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(path)
+            cached_value = self.cache.get(self._cache_key(path, json_path))
             if cached_value is not None:
                 return cached_value
 
@@ -452,7 +452,7 @@ class Akeyless(secrets.Secrets):
         # Store in cache if configured and we got a value
         if value and self.cache:
             cache_value = value if isinstance(value, str) else json.dumps(value)
-            self.cache.set(path, cache_value)
+            self.cache.set(self._cache_key(path, json_path), cache_value)
 
         return value
 
@@ -576,6 +576,13 @@ class Akeyless(secrets.Secrets):
             self.cache.delete(path)
 
         return delete.item_name == path
+
+    def _cache_key(self, path: str, json_path: str | None) -> str:
+        # different json_paths of one secret are different values, so they need their own cache entry
+        return f"{path}#{json_path}" if json_path else path
+
+    def _to_str(self, value: Any) -> str:
+        return json.dumps(value) if isinstance(value, (dict, list)) else str(value)
 
     def _get_token(self) -> str:
         """
@@ -741,34 +748,46 @@ class Akeyless(secrets.Secrets):
 class AkeylessSaml(Akeyless):
     """Convenience class for SAML authentication with Akeyless."""
 
-    def __init__(self, access_id: str, api_host: str = "", profile: str = ""):
+    @parameters_to_properties
+    def __init__(self, access_id: str, api_host: str | None = None, profile: str | None = None):
         """
         Initialize with SAML authentication.
 
-        Sets access_type to "saml" and passes the remaining parameters to the parent class.
+        Sets access_type to "saml"; unset parameters keep the parent's config defaults.
         """
-        return super().__init__(access_id, "saml", api_host=api_host, profile=profile)
+        self.access_type = "saml"
+        self.finalize_and_validate_configuration()
 
 
 class AkeylessJwt(Akeyless):
     """Convenience class for JWT authentication with Akeyless."""
 
-    def __init__(self, access_id: str, jwt_env_key: str = "", api_host: str = "", profile: str = ""):
+    @parameters_to_properties
+    def __init__(
+        self,
+        access_id: str,
+        jwt_env_key: str | None = None,
+        api_host: str | None = None,
+        profile: str | None = None,
+    ):
         """
         Initialize with JWT authentication.
 
-        Sets access_type to "jwt" and passes the remaining parameters to the parent class.
+        Sets access_type to "jwt"; unset parameters keep the parent's config defaults.
         """
-        return super().__init__(access_id, "jwt", jwt_env_key=jwt_env_key, api_host=api_host, profile=profile)
+        self.access_type = "jwt"
+        self.finalize_and_validate_configuration()
 
 
 class AkeylessAwsIam(Akeyless):
     """Convenience class for AWS IAM authentication with Akeyless."""
 
-    def __init__(self, access_id: str, api_host: str = ""):
+    @parameters_to_properties
+    def __init__(self, access_id: str, api_host: str | None = None):
         """
         Initialize with AWS IAM authentication.
 
-        Sets access_type to "aws_iam" and passes the remaining parameters to the parent class.
+        Sets access_type to "aws_iam"; unset parameters keep the parent's config defaults.
         """
-        return super().__init__(access_id, "aws_iam", api_host=api_host)
+        self.access_type = "aws_iam"
+        self.finalize_and_validate_configuration()

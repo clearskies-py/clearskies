@@ -1,3 +1,5 @@
+import json
+
 import clearskies
 from clearskies.contexts import Context
 from tests.test_base import TestBase
@@ -202,6 +204,20 @@ class CallableTest(TestBase):
 
         assert default.documentation()[0].responses[0].status == 200
         assert custom.documentation()[0].responses[0].status == 201
+
+    def test_schema_documents_callable_without_model_or_output_schema(self):
+        context = Context(
+            clearskies.EndpointGroup(
+                [
+                    clearskies.endpoints.Schema(url="schema"),
+                    clearskies.endpoints.Callable(lambda: "pong", url="ping"),
+                ]
+            )
+        )
+
+        status_code, response, _ = context(url="/schema")
+        assert status_code == 200
+        assert "get" in json.loads(response)["paths"]["/ping"]
 
     def test_input_errors_status_code(self):
         class ExpectedInput(clearskies.Schema):

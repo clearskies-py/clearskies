@@ -281,12 +281,7 @@ class Callable(Endpoint):
         if self.input_schema:
             for column in self.input_schema.get_columns().values():
                 self.di.inject_properties(column.__class__)
-        if input_output.routing_data and schema:
-            if self.transform_input_types:
-                forced_routing = self.force_routing_data(input_output.routing_data, schema)
-                self.validate_routing_data(forced_routing, schema)
-            else:
-                self.validate_routing_data(input_output.routing_data, schema)
+        self.validate_routing_data_from_request(input_output, schema)
         if self.transform_input_types and schema:
             if input_output.query_parameters:
                 input_output.query_parameters = self.force_query_parameters(input_output.query_parameters, schema)
@@ -349,9 +344,11 @@ class Callable(Endpoint):
 
     def documentation(self) -> list[autodoc.request.Request]:
         output_schema = self.output_schema if self.output_schema else self.model_class
-        nice_model = string.camel_case_to_words(output_schema.__name__)
+        # a Callable may have neither (e.g. it returns plain data), and then there is no model to name
+        model_name = output_schema.__name__ if output_schema else ""
+        nice_model = string.camel_case_to_words(model_name)
 
-        schema_model_name = string.camel_case_to_snake_case(output_schema.__name__)
+        schema_model_name = string.camel_case_to_snake_case(model_name)
         output_data_schema = (
             self.documentation_data_schema(output_schema, self.readable_column_names)
             if self.readable_column_names
