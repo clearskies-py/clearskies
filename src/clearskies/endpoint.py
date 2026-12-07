@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import inspect
 import urllib.parse
 from collections import OrderedDict
@@ -1020,14 +1021,28 @@ class Endpoint(
     @property
     def searchable_columns(self) -> dict[str, Column]:
         if self._searchable_columns is None:
-            self._searchable_columns = {name: self.columns[name] for name in self.searchable_column_names}
+            self._searchable_columns = self._columns_by_name(self.searchable_column_names)
         return self._searchable_columns
 
     @property
     def sortable_columns(self) -> dict[str, Column]:
         if self._sortable_columns is None:
-            self._sortable_columns = {name: self.columns[name] for name in self.sortable_column_names}
+            self._sortable_columns = self._columns_by_name(self.sortable_column_names)
         return self._sortable_columns
+
+    def _columns_by_name(self, column_names: list[str]) -> dict[str, Column]:
+        # relationship references like "category.name" belong to the "category" column
+        columns = {}
+        for column_name in column_names:
+            [relationship_column_name, column_name] = self.unpack_column_name_with_relationship(column_name)
+            name = relationship_column_name or column_name
+            columns[name] = self.columns[name]
+        return columns
+
+    def unpack_column_name_with_relationship(self, column_name: str) -> list[str]:
+        if "." not in column_name:
+            return ["", column_name]
+        return column_name.split(".", 1)
 
     def get_request_data(self, input_output: InputOutput, required=True) -> dict[str, Any]:
         if not input_output.request_data:
@@ -1063,6 +1078,10 @@ class Endpoint(
         )
         return self.authorization.filter_model(model, input_output.authorization_data, input_output)
 
+    def routed_request_method(self, request_method: str) -> str:
+        """Route HEAD like GET (RFC 9110): it runs the GET handler and the response body is dropped."""
+        return "GET" if request_method == "HEAD" else request_method
+
     def matches_request(self, input_output: InputOutput, allow_partial=False) -> bool:
         """Whether or not we can handle an incoming request based on URL and request method."""
         # soo..... this excessively duplicates the logic in populate_routing_data, but I'm being lazy right now
@@ -1074,7 +1093,7 @@ class Endpoint(
             # endpoint in a group to handle ALL preflight requests regardless of path — breaking
             # CORS when different endpoints have different authentication (and therefore different
             # access-control-allow-headers).
-            if request_method != "OPTIONS" and request_method not in self.request_methods:
+            if request_method != "OPTIONS" and self.routed_request_method(request_method) not in self.request_methods:
                 return False
         if input_output.supports_url:
             expected_url = self.url.strip("/")
@@ -1094,7 +1113,7 @@ class Endpoint(
             request_method = input_output.request_method.upper()
             if request_method == "OPTIONS":
                 return self.cors(input_output)
-            if request_method not in self.request_methods:
+            if self.routed_request_method(request_method) not in self.request_methods:
                 return self.error(input_output, "Not Found", 404)
         if input_output.supports_url:
             expected_url = self.url.strip("/")
@@ -1143,7 +1162,25 @@ class Endpoint(
                 "next_page": next_page,
             }
 
+        if next_page and isinstance(next_page, dict) and input_output.request_method in ("GET", "HEAD"):
+            input_output.response_headers.add("link", self.next_page_link(input_output, next_page))
+        if number_results is not None:
+            input_output.response_headers.add("x-total-count", str(number_results))
+            if limit:
+                input_output.response_headers.add("x-total-pages", str(-(-number_results // limit)))
+
         return self.respond_json(input_output, response_data, status_code)
+
+    def next_page_link(self, input_output: InputOutput, next_page: dict[str, Any]) -> str:
+        """
+        Build the RFC 8288 ``Link`` header that points to the next page.
+
+        The link keeps the query parameters of the current request (filters, sorting, limit) and overrides them with
+        ``next_page``.  It is a query-only reference (``<?start=50>``), which clients resolve against the URL they
+        requested, so it stays correct behind proxies that rewrite the host or strip a path prefix.
+        """
+        query = urllib.parse.urlencode({**input_output.query_parameters, **next_page}, doseq=True)
+        return f'<?{query}>; rel="next"'
 
     def model_as_json(self, model: Model, input_output: InputOutput) -> dict[str, Any]:
         if self.output_map:
@@ -1238,6 +1275,15 @@ class Endpoint(
         if errors:
             raise exceptions.InputErrors(errors)
 
+    def validate_routing_data_from_request(self, input_output: InputOutput, schema: Schema | type[Schema]) -> None:
+        """Validate the routing data of the request, forcing types first when transform_input_types is enabled."""
+        if not input_output.routing_data or not schema:
+            return
+        routing_data = input_output.routing_data
+        if self.transform_input_types:
+            routing_data = self.force_routing_data(routing_data, schema)
+        self.validate_routing_data(routing_data, schema)
+
     def map_request_data_external_to_internal(self, request_data, required=True):
         # we have to map from internal names to external names, because case mapping
         # isn't always one-to-one, so we want to do it exactly the same way that the documentation
@@ -1307,7 +1353,8 @@ class Endpoint(
     def cors(self, input_output: InputOutput):
         from clearskies.security_headers import Cors
 
-        cors_header = self.cors_header if self.cors_header else Cors()
+        # copy so concurrent preflights don't share (and mix) the configured header's state
+        cors_header = copy.deepcopy(self.cors_header) if self.cors_header else Cors()
         cors_header.set_methods([])  # reset accumulated state from previous calls
         cors_header.set_headers([])  # reset accumulated state from previous calls
         for method in self.request_methods:
@@ -1380,7 +1427,25 @@ class Endpoint(
                 ],
             ),
             description=description,
+            headers=self.documentation_pagination_headers() if include_pagination else None,
         )
+
+    def documentation_pagination_headers(self) -> dict[str, Any]:
+        """OpenAPI response headers for the pagination and count headers that `success()` sends."""
+        return {
+            "Link": {
+                "description": 'RFC 8288 link to the next page (`rel="next"`), left out on the last page',
+                "schema": {"type": "string"},
+            },
+            "X-Total-Count": {
+                "description": "Total number of matching records, when the backend can count",
+                "schema": {"type": "integer"},
+            },
+            "X-Total-Pages": {
+                "description": "Total number of pages for the requested limit, when the backend can count",
+                "schema": {"type": "integer"},
+            },
+        }
 
     def documentation_generic_error_response(self, description="Invalid Call", status=400) -> Response:
         return Response(

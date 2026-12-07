@@ -109,6 +109,18 @@ class List(Endpoint):
     support alternate pagination schemes.  Clearskies automatically handles the difference, so it's important to use `.pagination.next_page` to fetch
     the next page of results.
 
+    For GET requests the next page is also advertised in an RFC 8288 `Link` header, which keeps the query parameters of
+    the current request and is relative to the requested URL:
+
+    ```
+    Link: <?limit=2&start=2>; rel="next"
+    ```
+
+    The header is left out on the last page.  When the backend can count, the total is also sent as `X-Total-Count`
+    (and `X-Total-Pages`), and `HEAD` requests return just these headers.  `clearskies.backends.ApiBackend` uses the
+    `Link` and `X-Total-Count` headers by default, so one clearskies application can page through and count another
+    without configuring pagination or count adapters.
+
     Use `where`, `joins`, and `group_by` to automatically adjust the query used by the list endpoint.  In particular, where is a list of either
     conditions (as a string) or a callable that can modify the query directly via the model class.  For example:
 
@@ -173,7 +185,9 @@ class List(Endpoint):
 
     readable_column_names = configs.ReadableModelColumns("model_class")
     sortable_column_names = configs.ReadableModelColumns("model_class", allow_relationship_references=True)
-    searchable_column_names = configs.SearchableModelColumns("model_class", allow_relationship_references=True)
+    searchable_column_names = configs.SearchableModelColumns(
+        "model_class", allow_relationship_references=True, default=[]
+    )
 
     @decorators.parameters_to_properties
     def __init__(
@@ -208,18 +222,6 @@ class List(Endpoint):
         # just stores them in parameters, which we have already done.  However, the parent does do some extra initialization stuff that we need,
         # which is why we have to call the parent.
         super().__init__()
-
-    @property
-    def searchable_columns(self) -> dict[str, Column]:
-        if self._searchable_columns is None:
-            self._searchable_columns = {name: self.columns[name] for name in self.searchable_column_names}
-        return self._searchable_columns
-
-    @property
-    def sortable_columns(self) -> dict[str, Column]:
-        if self._sortable_columns is None:
-            self._sortable_columns = {name: self.columns[name] for name in self.sortable_column_names}
-        return self._sortable_columns
 
     @property
     def allowed_request_keys(self) -> list[str]:
@@ -270,6 +272,9 @@ class List(Endpoint):
             )
         if self.group_by_column_name:
             model = model.group_by(self.group_by_column_name)
+        if model.supports_n_plus_one():
+            for column in self.readable_columns.values():
+                model = column.n_plus_one_add_joins(model)
 
         return self.success(
             input_output,
@@ -294,7 +299,7 @@ class List(Endpoint):
         direction = self.from_either(request_data, query_parameters, "direction")
         if sort and direction:
             model = self.add_join(sort, model)
-            [sort_column, sort_table] = self.resolve_references_for_query(sort)
+            [sort_table, sort_column] = self.resolve_references_for_query(sort)
             model = model.sort_by(sort_column or "", direction, sort_table or "")
 
         return model
@@ -390,11 +395,6 @@ class List(Endpoint):
 
     def check_search_in_request_data(self, request_data: dict[str, Any], query_parameters: dict[str, Any]):
         return None
-
-    def unpack_column_name_with_relationship(self, column_name: str) -> list[str]:
-        if "." not in column_name:
-            return ["", column_name]
-        return column_name.split(".", 1)
 
     def resolve_references_for_query(self, column_name: str) -> list[str | None]:
         """
