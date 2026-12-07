@@ -78,7 +78,7 @@ class CategoryTreeChildren(Column, Generic[CategoryModel]):
 
         return self.relatives(model)
 
-    def __set__(self, model: Model, value: Model) -> None:  # ty: ignore[invalid-method-override]
+    def __set__(self, model: Model, value: Model) -> None:  # ty: ignore[lost-keyword-for-regular-parameter]
         raise ValueError(
             f"Attempt to set a value to '{model.__class__.__name__}.{self.name}, but this column is not writeable"
         )

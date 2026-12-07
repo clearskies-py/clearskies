@@ -118,7 +118,7 @@ class Postgresql(Cursor):
 
     def set_autocommit(self, autocommit: bool) -> None:
         """Update autocommit on the live psycopg connection."""
-        self.connection.autocommit = autocommit  # ty: ignore[unresolved-attribute]
+        self.connection.autocommit = autocommit  # ty: ignore[missing-attribute]
 
     def build_connection_kwargs(self) -> dict:
         connection_kwargs = {

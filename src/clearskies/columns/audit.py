@@ -304,7 +304,7 @@ class Audit(HasMany):
     @overload
     def __get__(self, model: Model, cls: type[Model]) -> ChildModel: ...
 
-    def __get__(self, model, cls):  # ty: ignore[invalid-method-override]
+    def __get__(self, model, cls):  # ty: ignore[lost-keyword-for-regular-parameter]
         if model is None:
             self.model_class = cls
             return self

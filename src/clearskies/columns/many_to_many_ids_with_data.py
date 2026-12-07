@@ -148,8 +148,8 @@ class ManyToManyIdsWithData(ManyToManyIds[RelatedModel, PivotModel]):
     """
     persist_unique_lookup_column_to_pivot_table = configs.Boolean(default=False)
 
-    default = configs.ListAnyDict(default=None)  # ty: ignore[invalid-attribute-override]
-    setable = configs.ListAnyDictOrCallable(default=None)  # ty: ignore[invalid-attribute-override]
+    default = configs.ListAnyDict(default=None)  # ty: ignore[incompatible-attribute-override]
+    setable = configs.ListAnyDictOrCallable(default=None)  # ty: ignore[incompatible-attribute-override]
     _descriptor_config_map = None
 
     @decorators.parameters_to_properties
@@ -189,7 +189,7 @@ class ManyToManyIdsWithData(ManyToManyIds[RelatedModel, PivotModel]):
     def __get__(self, instance, cls):
         return super().__get__(instance, cls)
 
-    def __set__(self, instance, value: list[dict[str, Any]]) -> None:  # ty: ignore[invalid-method-override]
+    def __set__(self, instance, value: list[dict[str, Any]]) -> None:  # ty: ignore[incompatible-method-override]
         # this makes sure we're initialized
         if not self._config or "name" not in self._config:
             instance.get_columns()

@@ -476,7 +476,7 @@ class GraphqlBackend(Backend, InjectableProperties):
 
         # Strategy 2: Check for child_models_class config (HasMany)
         if hasattr(column, "child_model_class"):
-            return column.child_model_class  # ty: ignore[invalid-return-type]
+            return column.child_model_class  # ty: ignore[invalid-explicit-return]
 
         # Strategy 3: For BelongsToModel, look up the corresponding BelongsToId column
         if hasattr(column, "belongs_to_column_name"):
@@ -492,7 +492,7 @@ class GraphqlBackend(Backend, InjectableProperties):
             # Make sure it's not the same as the parent model
             parent_columns = column.get_model_columns() if hasattr(column, "get_model_columns") else {}
             if parent_columns and column.model_class != type(parent_columns):
-                return column.model_class  # ty: ignore[invalid-return-type]
+                return column.model_class  # ty: ignore[invalid-explicit-return]
 
         # Could not determine relationship model
         return None

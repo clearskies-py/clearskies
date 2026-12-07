@@ -34,5 +34,5 @@ def parameters_to_properties(wrapped):
         wrapped(*args, **kwargs)
 
     # inspect.getfullargspec (used by the DI container) ignores __wrapped__ but honours __signature__
-    wrapper.__signature__ = inspect.signature(wrapped)  # ty: ignore[unresolved-attribute]
+    wrapper.__signature__ = inspect.signature(wrapped)  # ty: ignore[missing-attribute]
     return wrapper

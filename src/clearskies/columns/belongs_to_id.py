@@ -364,7 +364,7 @@ class BelongsToId(String, Generic[ParentModel]):
     def __get__(self, instance: Model, cls: type[Model]) -> int | str:
         pass
 
-    def __get__(self, instance, cls):  # ty: ignore[invalid-method-override]
+    def __get__(self, instance, cls):  # ty: ignore[incompatible-method-override]
         return super().__get__(instance, cls)
 
     def __set__(self, instance: Model, value: int | str) -> None:
@@ -374,7 +374,7 @@ class BelongsToId(String, Generic[ParentModel]):
 
         instance._next_data[self.name] = value
 
-    def from_backend(self, value) -> int | str | None:  # ty: ignore[invalid-method-override]
+    def from_backend(self, value) -> int | str | None:  # ty: ignore[incompatible-method-override]
         return self.parent_id_column.from_backend(value)
 
     def to_backend(self, data: dict[str, Any]) -> dict[str, Any]:

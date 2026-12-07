@@ -638,7 +638,7 @@ class HasMany(Column, Generic[ChildModel]):
 
         instance._next_data[self.name] = value
 
-    def input_error_for_value(self, value: list[dict[str, Any]], operator=None):  # ty: ignore[invalid-method-override]
+    def input_error_for_value(self, value: list[dict[str, Any]], operator=None):  # ty: ignore[incompatible-method-override]
         if not isinstance(value, list):
             return f"must be a list of dictionaries, but a '{value.__class__.__name__}' was found instead of a list"
 
