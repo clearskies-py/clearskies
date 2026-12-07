@@ -18,7 +18,9 @@ class AkeylessTokenValidationTest(unittest.TestCase):
         self.mock_akeyless_module.V2Api.return_value = self.mock_api
 
         # Mock describe_permissions to return a successful response by default
-        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["read", "write", "list"])
+        self.mock_api.describe_permissions.return_value = MagicMock(
+            client_permissions=["read", "list", "create", "update", "delete"]
+        )
 
         # Mock auth to return token with creds containing expiry
         mock_creds = MagicMock(expiry=2000)

@@ -221,17 +221,18 @@ class Akeyless(secrets.Secrets):
             self._api = self.akeyless.V2Api(self.akeyless.ApiClient(configuration))
         return self._api
 
-    def create(self, path: str, value: Any) -> bool:
+    def create(self, path: str, value: Any, check_permissions: bool = True) -> bool:
         """
         Create a new secret at the given path.
 
         Checks permissions before creating the secret and raises PermissionsError if the user doesn't
-        have write permission for the path. The value is converted to a string before storage.
+        have create permission for the path. Pass check_permissions=False to skip that check when the
+        caller has already verified permissions. The value is converted to a string before storage.
         """
-        if not "write" in self.describe_permissions(path):
-            raise PermissionsError(f"You do not have permission the secret '{path}'")
+        if check_permissions and not "create" in self.describe_permissions(path):
+            raise PermissionsError(f"You do not have permission to create the secret '{path}'")
 
-        res = self.api.create_secret(self.akeyless.CreateSecret(name=path, value=str(value), token=self._get_token()))
+        self.api.create_secret(self.akeyless.CreateSecret(name=path, value=str(value), token=self._get_token()))
 
         # Update cache with new value
         if self.cache:
@@ -489,20 +490,19 @@ class Akeyless(secrets.Secrets):
 
         return [item.item_name for item in res.items]
 
-    def update(self, path: str, value: Any) -> None:
+    def update(self, path: str, value: Any, check_permissions: bool = True) -> None:
         """
         Update an existing secret.
 
         Checks permissions before updating the secret and raises PermissionsError if the user
-        doesn't have write permission for the path. The value is converted to a string before storage.
+        doesn't have update permission for the path. Pass check_permissions=False to skip that check
+        when the caller has already verified permissions. The value is converted to a string before storage.
         Also updates the cache if cache_storage is configured.
         """
-        if not "write" in self.describe_permissions(path):
-            raise PermissionsError(f"You do not have permission the secret '{path}'")
+        if check_permissions and not "update" in self.describe_permissions(path):
+            raise PermissionsError(f"You do not have permission to update the secret '{path}'")
 
-        res = self.api.update_secret_val(
-            self.akeyless.UpdateSecretVal(name=path, value=str(value), token=self._get_token())
-        )
+        self.api.update_secret_val(self.akeyless.UpdateSecretVal(name=path, value=str(value), token=self._get_token()))
 
         # Update cache with new value
         if self.cache:
@@ -512,14 +512,27 @@ class Akeyless(secrets.Secrets):
         """
         Create or update a secret.
 
-        This method attempts to update an existing secret, and if that fails, it tries to create
-        a new one. The value is converted to a string before storage.
+        This method attempts to update an existing secret, and if it does not exist (404), it creates
+        a new one. Raises PermissionsError if the user has neither update nor create permission
+        for the path. If only one of the two is granted, only that operation is attempted, so its
+        own error is raised. The value is converted to a string before storage.
         Also updates the cache if cache_storage is configured.
         """
-        try:
-            self.update(path, value)
-        except Exception as e:
-            self.create(path, value)
+        permissions = self.describe_permissions(path)
+        can_update = "update" in permissions
+        can_create = "create" in permissions
+        if not can_update and not can_create:
+            raise PermissionsError(f"You do not have permission to create or update the secret '{path}'")
+
+        if can_update:
+            try:
+                self.update(path, value, check_permissions=False)
+                return
+            except Exception as e:
+                if not can_create or getattr(e, "status", None) != 404:
+                    raise
+
+        self.create(path, value, check_permissions=False)
 
     def list_sub_folders(self, path: str) -> list[str]:
         """
@@ -737,7 +750,7 @@ class Akeyless(secrets.Secrets):
         """
         List permissions for a path.
 
-        Returns a list of permission strings (e.g., "read", "write", "list") that the current
+        Returns a list of permission strings (e.g., "read", "list", "create", "update", "delete") that the current
         authentication token has for the specified path.
         """
         return self.api.describe_permissions(

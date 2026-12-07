@@ -4,6 +4,13 @@ from unittest.mock import MagicMock
 from clearskies.di import Di
 from clearskies.secrets.akeyless import Akeyless
 from clearskies.secrets.cache_storage import SecretCache
+from clearskies.secrets.exceptions import PermissionsError
+
+
+class FakeApiException(Exception):
+    def __init__(self, status):
+        super().__init__(f"status {status}")
+        self.status = status
 
 
 class MockSecretCache(SecretCache):
@@ -43,8 +50,10 @@ class AkeylessCacheStorageTest(unittest.TestCase):
         self.mock_akeyless_module.ApiClient.return_value = MagicMock()
         self.mock_akeyless_module.V2Api.return_value = self.mock_api
 
-        # Mock describe_permissions to always return read/write
-        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["read", "write", "list"])
+        # Mock describe_permissions to grant every permission
+        self.mock_api.describe_permissions.return_value = MagicMock(
+            client_permissions=["read", "list", "create", "update", "delete"]
+        )
 
         # Mock auth to return a token
         self.mock_api.auth.return_value = MagicMock(token="test-token")
@@ -165,6 +174,74 @@ class AkeylessCacheStorageTest(unittest.TestCase):
         # Note: upsert calls update which also sets cache, so we may have 2 set calls
         self.assertIn(("/path/to/secret", "upserted-value", None), cache.set_calls)
         self.assertEqual(cache._cache["/path/to/secret"], "upserted-value")
+
+    def test_create_and_update_check_permissions_by_default(self):
+        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["read"])
+        akeyless = self._create_akeyless()
+
+        with self.assertRaisesRegex(PermissionsError, "permission to create"):
+            akeyless.create("/path/to/secret", "value")
+        with self.assertRaisesRegex(PermissionsError, "permission to update"):
+            akeyless.update("/path/to/secret", "value")
+        self.mock_api.create_secret.assert_not_called()
+        self.mock_api.update_secret_val.assert_not_called()
+
+    def test_create_and_update_skip_permission_check(self):
+        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=[])
+        cache = MockSecretCache()
+        akeyless = self._create_akeyless(cache_storage=cache)
+
+        self.assertTrue(akeyless.create("/path/to/new", "created", check_permissions=False))
+        akeyless.update("/path/to/existing", "updated", check_permissions=False)
+
+        self.mock_api.describe_permissions.assert_not_called()
+        self.mock_api.create_secret.assert_called_once()
+        self.mock_api.update_secret_val.assert_called_once()
+        self.assertEqual(cache._cache["/path/to/new"], "created")
+        self.assertEqual(cache._cache["/path/to/existing"], "updated")
+
+    def test_upsert_without_create_or_update_permission(self):
+        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["read", "list"])
+        akeyless = self._create_akeyless()
+
+        with self.assertRaisesRegex(PermissionsError, "create or update"):
+            akeyless.upsert("/path/to/secret", "value")
+        self.mock_api.update_secret_val.assert_not_called()
+        self.mock_api.create_secret.assert_not_called()
+
+    def test_upsert_with_only_create_permission_creates(self):
+        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["create"])
+        akeyless = self._create_akeyless()
+
+        akeyless.upsert("/path/to/secret", "value")
+        self.mock_api.update_secret_val.assert_not_called()
+        self.mock_api.create_secret.assert_called_once()
+        self.mock_api.describe_permissions.assert_called_once()
+
+    def test_upsert_with_only_update_permission_raises_update_error(self):
+        self.mock_api.describe_permissions.return_value = MagicMock(client_permissions=["update"])
+        self.mock_api.update_secret_val.side_effect = FakeApiException(404)
+        akeyless = self._create_akeyless()
+
+        with self.assertRaises(FakeApiException):
+            akeyless.upsert("/path/to/secret", "value")
+        self.mock_api.create_secret.assert_not_called()
+
+    def test_upsert_falls_back_to_create_when_secret_not_found(self):
+        self.mock_api.update_secret_val.side_effect = FakeApiException(404)
+        akeyless = self._create_akeyless()
+
+        akeyless.upsert("/path/to/secret", "value")
+        self.mock_api.create_secret.assert_called_once()
+        self.mock_api.describe_permissions.assert_called_once()
+
+    def test_upsert_does_not_create_on_other_update_errors(self):
+        self.mock_api.update_secret_val.side_effect = FakeApiException(500)
+        akeyless = self._create_akeyless()
+
+        with self.assertRaises(FakeApiException):
+            akeyless.upsert("/path/to/secret", "value")
+        self.mock_api.create_secret.assert_not_called()
 
     def test_get_dynamic_secret_caches_as_json(self):
         """Test that dynamic secrets with dict values are cached as JSON, not str(dict)."""
