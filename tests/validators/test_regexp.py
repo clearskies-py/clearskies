@@ -6,7 +6,7 @@ from clearskies.validators.regexp import Regexp
 
 class RegepxTest(unittest.TestCase):
     def setUp(self):
-        self.regexp = Regexp(f"\d\.\d+\.\d+")
+        self.regexp = Regexp(r"\d\.\d+\.\d+")
         clearskies.backends.MemoryBackend.clear_table_cache()
 
     def test_check_regexp(self):
@@ -17,9 +17,9 @@ class RegepxTest(unittest.TestCase):
         error = self.regexp.check("model", "version", {"version": "a.b.c"})  # type: ignore
         self.assertEqual("Does not match the required pattern.", error)
 
-        regexp = Regexp(f"\d\.\d+\.\d+", include_regexp_in_error=True)
+        regexp = Regexp(r"\d\.\d+\.\d+", include_regexp_in_error=True)
         error = regexp.check("model", "version", {"version": "a.b.c"})  # type: ignore
-        self.assertEqual("Does not match the required pattern, '\d\.\d+\.\d+'.", error)
+        self.assertEqual(r"Does not match the required pattern, '\d\.\d+\.\d+'.", error)
 
     def test_example(self):
         class MyModel(clearskies.Model):
