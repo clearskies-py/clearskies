@@ -45,6 +45,20 @@ class HasOne(HasMany[ChildModelT], Generic[ChildModelT]):
             self.model_class = cls
             return self
 
+        if not self._config or "name" not in self._config:
+            model.get_columns()
+
+        # A backend (such as an API that nests the child in the record) may have pre-loaded the child as a dict, or as
+        # a list with the child first. Use that instead of querying the child model. As in HasMany, pre-loaded data
+        # is trusted to be the right child: `where` is not applied to it.
+        pre_loaded = model.get_raw_data().get(self.name)
+        if isinstance(pre_loaded, list) and all(isinstance(child, dict) for child in pre_loaded):
+            pre_loaded = pre_loaded[0] if pre_loaded else {}
+        if isinstance(pre_loaded, dict):
+            if self.name not in model._transformed_data:
+                model._transformed_data[self.name] = self.child_model.model(pre_loaded)
+            return model._transformed_data[self.name]
+
         return super().__get__(model, cls).first()
 
     def __set__(self, model: Model, value: Model) -> None:  # ty: ignore[incompatible-method-override]

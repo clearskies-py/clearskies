@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import clearskies
 from clearskies.autodoc.schema import Object as AutoDocObject
 from tests.test_base import TestBase
@@ -372,3 +374,73 @@ class HasOneTest(TestBase):
         assert len(docs) == 1
         assert isinstance(docs[0], AutoDocObject)
         assert docs[0].name == "settings"
+
+    def test_has_one_uses_pre_loaded_child(self):
+        """Test HasOne uses a child the backend nested in the record (a dict or a list) instead of querying."""
+
+        class ProjectSetting(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = clearskies.columns.Uuid()
+            project_id = clearskies.columns.String()
+            visibility = clearskies.columns.String()
+            is_active = clearskies.columns.Boolean()
+
+        class Project(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = clearskies.columns.Uuid()
+            name = clearskies.columns.String()
+            settings = clearskies.columns.HasOne(
+                ProjectSetting,
+                foreign_column_name="project_id",
+                readable_child_column_names=["visibility"],
+            )
+            active_settings = clearskies.columns.HasOne(
+                ProjectSetting,
+                foreign_column_name="project_id",
+                where="is_active=1",
+            )
+
+        def read_settings(projects: Project, project_settings: ProjectSetting):
+            project_settings.create({"project_id": "p1", "visibility": "from-query", "is_active": True})
+            nested = {"id": "s1", "project_id": "p1", "visibility": "pre-loaded", "is_active": False}
+            as_dict = projects.model({"id": "p1", "settings": nested, "active_settings": nested})
+            as_list = projects.model({"id": "p1", "settings": [nested, {**nested, "visibility": "second"}]})
+            empty_list = projects.model({"id": "p1", "settings": []})
+
+            with patch.object(ProjectSetting.backend, "records", side_effect=AssertionError("queried")):
+                pre_loaded = {
+                    "dict": as_dict.settings.visibility,
+                    "cached": as_dict.settings is as_dict.settings,
+                    # Pre-loaded data is trusted to be the right child, so `where` is not applied to it.
+                    "where_not_applied": as_dict.active_settings.visibility,
+                    "list": as_list.settings.visibility,
+                    "empty_list": bool(empty_list.settings),
+                    "json": Project.settings.to_json(as_dict),
+                }
+
+            return {
+                **pre_loaded,
+                "none": projects.model({"id": "p1", "settings": None}).settings.visibility,
+                "not_loaded": projects.model({"id": "p1"}).settings.visibility,
+            }
+
+        context = clearskies.contexts.Context(
+            clearskies.endpoints.Callable(read_settings),
+            classes=[Project, ProjectSetting],
+        )
+        status_code, response_data, response_headers = context()
+        assert response_data["status"] == "success"
+        assert response_data["data"] == {
+            "dict": "pre-loaded",
+            "cached": True,
+            "where_not_applied": "pre-loaded",
+            "list": "pre-loaded",
+            "empty_list": False,
+            "json": {"settings": {"id": "s1", "visibility": "pre-loaded"}},
+            "none": "from-query",
+            "not_loaded": "from-query",
+        }
