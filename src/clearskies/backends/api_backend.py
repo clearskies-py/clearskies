@@ -1305,7 +1305,9 @@ class ApiBackend(Backend, InjectableProperties):
         request_method = self.create_method(data, model)
 
         for parameter in used_routing_parameters:
-            data.pop(parameter, None)
+            if parameter not in data:
+                continue
+            del data[parameter]
 
         response = self.execute_request(
             url, request_method, json=self.map_create_request(data, model), headers=self.get_create_headers()
