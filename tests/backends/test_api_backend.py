@@ -886,3 +886,40 @@ class ApiBackendTest(unittest.TestCase):
         assert response["data"] == [
             {"login": "eijerei", "profile_url": "https://github.com/eijerei"},
         ]
+
+    def test_update_with_routing_parameter_from_stored_record(self):
+        class Project(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.ApiBackend(base_url="https://api.example.com")
+
+            @classmethod
+            def destination_name(cls) -> str:
+                return "orgs/{org_id}/projects"
+
+            id = clearskies.columns.String()
+            org_id = clearskies.columns.String()
+            name = clearskies.columns.String()
+
+        def rename(projects: Project):
+            project = projects.model({"id": "p-1", "org_id": "o-1"})
+            project.save({"name": "x"})
+            return project.name
+
+        requests = MagicMock()
+        response = MagicMock()
+        response.ok = True
+        response.content = b""
+        requests.request = MagicMock(return_value=response)
+
+        context = Context(
+            clearskies.endpoints.Callable(rename),
+            classes=[Project],
+            bindings={"requests": requests},
+        )
+
+        status_code, response, response_headers = context()
+        assert status_code == 200
+        assert response["data"] == "x"
+        requests.request.assert_called_once_with(
+            "PATCH", "https://api.example.com/orgs/o-1/projects/p-1", headers={}, json={"name": "x"}, auth=None
+        )

@@ -1269,6 +1269,8 @@ class ApiBackend(Backend, InjectableProperties):
         url, used_routing_parameters = self.update_url(id, data, model)
         request_method = self.update_method(id, data, model)
         for parameter in used_routing_parameters:
+            if parameter not in data:
+                continue
             del data[parameter]
 
         response = self.execute_request(
@@ -1303,6 +1305,8 @@ class ApiBackend(Backend, InjectableProperties):
         request_method = self.create_method(data, model)
 
         for parameter in used_routing_parameters:
+            if parameter not in data:
+                continue
             del data[parameter]
 
         response = self.execute_request(
