@@ -774,28 +774,30 @@ class Di:
             )
 
         self._building[class_id] = context
-        # Turn on caching when building the automatic dependencies that get injected into a class constructor
-        args = [
-            self.build_argument(
-                build_argument, init_args.annotations.get(build_argument, None), context=my_class_name, cache=True
-            )
-            for build_argument in build_arguments
-        ]
+        # Clear the marker even when a dependency fails, or the next build reports a false circular dependency.
+        try:
+            # Turn on caching when building the automatic dependencies that get injected into a class constructor
+            args = [
+                self.build_argument(
+                    build_argument, init_args.annotations.get(build_argument, None), context=my_class_name, cache=True
+                )
+                for build_argument in build_arguments
+            ]
 
-        # Check if any optional keyword argument defaults are classes that need to be built by DI.
-        # This handles cases like `def __init__(self, logger=Logger):` where Logger is a class that
-        # itself has dependencies that need to be injected. We build the class and pass it as a keyword
-        # argument. For all other defaults (None, strings, numbers, etc.) we just let them use their
-        # default value.
-        kwargs = {}
-        if init_args.defaults:
-            kwarg_names = all_args[-len(init_args.defaults) :]
-            for idx, kwarg_name in enumerate(kwarg_names):
-                default_value = init_args.defaults[idx]
-                if inspect.isclass(default_value):
-                    kwargs[kwarg_name] = self.build_class(default_value, context=my_class_name, cache=True)
-
-        del self._building[class_id]
+            # Check if any optional keyword argument defaults are classes that need to be built by DI.
+            # This handles cases like `def __init__(self, logger=Logger):` where Logger is a class that
+            # itself has dependencies that need to be injected. We build the class and pass it as a keyword
+            # argument. For all other defaults (None, strings, numbers, etc.) we just let them use their
+            # default value.
+            kwargs = {}
+            if init_args.defaults:
+                kwarg_names = all_args[-len(init_args.defaults) :]
+                for idx, kwarg_name in enumerate(kwarg_names):
+                    default_value = init_args.defaults[idx]
+                    if inspect.isclass(default_value):
+                        kwargs[kwarg_name] = self.build_class(default_value, context=my_class_name, cache=True)
+        finally:
+            del self._building[class_id]
 
         self.inject_properties(class_to_build)
         built_value = class_to_build(*args, **kwargs)

@@ -331,3 +331,22 @@ class DiTest(unittest.TestCase):
         assert my_instance.os_module is not None
         assert hasattr(my_instance.os_module, "environ")
         assert hasattr(my_instance.os_module, "path")
+
+    def test_build_class_can_retry_after_a_dependency_fails(self):
+        attempts = []
+
+        class Flaky:
+            def __init__(self):
+                attempts.append(1)
+                if len(attempts) == 1:
+                    raise RuntimeError("network down")
+
+        class NeedsFlaky:
+            def __init__(self, flaky: Flaky):
+                self.flaky = flaky
+
+        di = Di(classes=[Flaky, NeedsFlaky])
+        with self.assertRaises(RuntimeError):
+            di.build_class(NeedsFlaky)
+
+        assert isinstance(di.build_class(NeedsFlaky).flaky, Flaky)
