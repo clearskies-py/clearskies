@@ -323,16 +323,32 @@ class AkeylessCacheStorageTest(unittest.TestCase):
         # Result should be the JSON string from cache
         self.assertEqual(result, json.dumps(cached_data))
 
-    def test_cache_is_keyed_by_json_path(self):
-        """Test that different json_paths of the same secret don't share a cache entry."""
+    def test_json_paths_share_the_cached_secret(self):
+        """Test that different json_paths of one secret are read from one cache entry holding the whole secret."""
         cache = MockSecretCache()
         akeyless = self._create_akeyless(cache_storage=cache)
-        self.mock_api.get_secret_value.return_value = {"/db": {"username": "example-user", "password": "REPLACE_ME"}}
+        raw = '{"username": "example-user", "password": "REPLACE_ME"}'
+        self.mock_api.get_secret_value.return_value = {"/db": raw}
 
         self.assertEqual("REPLACE_ME", akeyless.get("/db", kind="static_secret", json_path="password"))
         self.assertEqual("example-user", akeyless.get("/db", kind="static_secret", json_path="username"))
-        self.assertEqual("REPLACE_ME", akeyless.get("/db", kind="static_secret", json_path="password"))
-        self.assertEqual(2, self.mock_api.get_secret_value.call_count)
+        self.assertEqual(raw, akeyless.get("/db", kind="static_secret"))
+        self.assertEqual(1, self.mock_api.get_secret_value.call_count)
+        self.assertEqual({"/db": raw}, cache._cache)
+
+    def test_update_and_delete_reach_json_path_reads(self):
+        """Test that a json_path read sees the value written by update() and nothing after delete()."""
+        cache = MockSecretCache()
+        akeyless = self._create_akeyless(cache_storage=cache)
+        self.mock_api.get_secret_value.return_value = {"/db": '{"password": "old"}'}
+        self.assertEqual("old", akeyless.get("/db", kind="static_secret", json_path="password"))
+
+        akeyless.update("/db", '{"password": "new"}')
+        self.assertEqual("new", akeyless.get("/db", kind="static_secret", json_path="password"))
+
+        self.mock_api.delete_item.return_value = MagicMock(item_name="/db")
+        akeyless.delete("/db")
+        self.assertEqual({}, cache._cache)
 
     def test_get_dynamic_secret_returns_json_not_python_repr(self):
         """Test that get() returns dict values of dynamic secrets as JSON."""
