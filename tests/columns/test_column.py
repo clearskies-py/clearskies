@@ -269,3 +269,31 @@ class ColumnTest(TestBase):
         assert not User.name.is_unique
         assert User.email.is_unique
         assert not User.email.is_required
+
+    def test_action_object(self):
+        class RecordName(clearskies.Action, clearskies.di.InjectableProperties):
+            utcnow = clearskies.di.inject.Utcnow()
+
+            def __init__(self):
+                self.calls = []
+
+            def __call__(self, model):
+                self.calls.append((model.name, self.utcnow))
+
+        record_name = RecordName()
+
+        class Order(clearskies.Model):
+            id_column_name = "id"
+            backend = clearskies.backends.MemoryBackend()
+
+            id = clearskies.columns.Uuid()
+            name = clearskies.columns.String(on_change_save_finished=[record_name])
+
+        context = clearskies.contexts.Context(
+            clearskies.endpoints.Callable(lambda orders: orders.create({"name": "alice"}) and None),
+            classes=[Order],
+            utcnow=datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
+        )
+        context()
+
+        assert record_name.calls == [("alice", datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc))]

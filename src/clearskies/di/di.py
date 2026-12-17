@@ -937,6 +937,12 @@ class Di:
         di.call_function(my_function, some_other_value="world")
         ```
         """
+        # A callable object, such as an Action, is called through its bound `__call__`, so that `self` isn't
+        # treated as a dependency, and its own injectable properties are wired up first.
+        if inspect.isfunction(getattr(type(callable_to_execute), "__call__", None)):
+            self.inject_properties(callable_to_execute.__class__)
+            callable_to_execute = callable_to_execute.__call__
+
         args_data = inspect.getfullargspec(callable_to_execute)
 
         # we need to decide if we've been passed a bound method, because then we need to ignore the
