@@ -273,11 +273,12 @@ class Akeyless(secrets.Secrets):
         )
         ```
         """
-        # Check cache first if not forcing refresh
+        # Check cache first if not forcing refresh. The whole secret is cached under its path, so that
+        # update(), create() and delete() reach every json_path of it.
         if not refresh and self.cache:
-            cached_value = self.cache.get(self._cache_key(path, json_path))
+            cached_value = self.cache.get(path)
             if cached_value is not None:
-                return cached_value
+                return self._to_str(get_nested_attribute(cached_value, json_path)) if json_path else cached_value
 
         # Determine the secret kind: explicit param → auto-detect → default to static_secret
         if not kind and self.auto_guess_type:
@@ -331,16 +332,16 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(self._cache_key(path, json_path))
+            cached_value = self.cache.get(path)
             if cached_value is not None:
-                return cached_value
+                return get_nested_attribute(cached_value, json_path) if json_path else cached_value
 
         if not "read" in self.describe_permissions(path):
             raise PermissionsError(f"You do not have permission the secret '{path}'")
 
         try:
             res: dict[str, object] = self.api.get_secret_value(
-                self.akeyless.GetSecretValue(names=[path], token=self._get_token(), json=True if json_path else False)
+                self.akeyless.GetSecretValue(names=[path], token=self._get_token(), json=False)
             )
         except Exception as e:
             if getattr(e, "status", None) == 404:
@@ -349,16 +350,11 @@ class Akeyless(secrets.Secrets):
                 raise KeyError(f"Secret '{path}' not found")
             raise e
 
+        if res[path] and self.cache:
+            self.cache.set(path, self._to_str(res[path]))
         if json_path:
-            value = get_nested_attribute(res[path], json_path)  # ty: ignore[invalid-argument-type]
-        else:
-            value = str(res[path])
-
-        # Store in cache if configured and we got a value
-        if value and self.cache:
-            self.cache.set(self._cache_key(path, json_path), value)
-
-        return value
+            return get_nested_attribute(res[path], json_path)  # ty: ignore[invalid-argument-type]
+        return str(res[path])
 
     def get_dynamic_secret(
         self,
@@ -380,9 +376,9 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(self._cache_key(path, json_path))
+            cached_value = self.cache.get(path)
             if cached_value is not None:
-                return cached_value
+                return get_nested_attribute(cached_value, json_path) if json_path else cached_value
 
         if not "read" in self.describe_permissions(path):
             raise PermissionsError(f"You do not have permission the secret '{path}'")
@@ -395,17 +391,9 @@ class Akeyless(secrets.Secrets):
             kwargs["args"] = args
         res: dict[str, Any] = self.api.get_dynamic_secret_value(self.akeyless.GetDynamicSecretValue(**kwargs))
 
-        if json_path:
-            value = get_nested_attribute(res, json_path)
-        else:
-            value = res
-
-        # Store in cache if configured and we got a value
-        if value and self.cache:
-            cache_value = value if isinstance(value, str) else json.dumps(value)
-            self.cache.set(self._cache_key(path, json_path), cache_value)
-
-        return value
+        if res and self.cache:
+            self.cache.set(path, self._to_str(res))
+        return get_nested_attribute(res, json_path) if json_path else res
 
     def get_rotated_secret(
         self,
@@ -428,9 +416,9 @@ class Akeyless(secrets.Secrets):
         """
         # Check cache first if not forcing refresh
         if not refresh and self.cache:
-            cached_value = self.cache.get(self._cache_key(path, json_path))
+            cached_value = self.cache.get(path)
             if cached_value is not None:
-                return cached_value
+                return get_nested_attribute(cached_value, json_path) if json_path else cached_value
 
         if not "read" in self.describe_permissions(path):
             raise PermissionsError(f"You do not have permission the secret '{path}'")
@@ -438,24 +426,16 @@ class Akeyless(secrets.Secrets):
         kwargs: dict[str, Any] = {
             "names": path,
             "token": self._get_token(),
-            "json": True if json_path else False,
+            "json": False,
         }
         if args:
             kwargs["args"] = args
 
         res: dict[str, str] = self._api.get_rotated_secret_value(self.akeyless.GetRotatedSecretValue(**kwargs))["value"]
 
-        if json_path:
-            value = get_nested_attribute(res, json_path)
-        else:
-            value = res
-
-        # Store in cache if configured and we got a value
-        if value and self.cache:
-            cache_value = value if isinstance(value, str) else json.dumps(value)
-            self.cache.set(self._cache_key(path, json_path), cache_value)
-
-        return value
+        if res and self.cache:
+            self.cache.set(path, self._to_str(res))
+        return get_nested_attribute(res, json_path) if json_path else res
 
     def describe_secret(self, path: str) -> Any:
         """
@@ -589,10 +569,6 @@ class Akeyless(secrets.Secrets):
             self.cache.delete(path)
 
         return delete.item_name == path
-
-    def _cache_key(self, path: str, json_path: str | None) -> str:
-        # different json_paths of one secret are different values, so they need their own cache entry
-        return f"{path}#{json_path}" if json_path else path
 
     def _to_str(self, value: Any) -> str:
         return json.dumps(value) if isinstance(value, (dict, list)) else str(value)
