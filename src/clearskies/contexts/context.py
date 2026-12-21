@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import datetime
+import threading
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Callable
 
-from clearskies import exceptions
+from clearskies import configs, decorators, exceptions
+from clearskies.configurable import Configurable
 from clearskies.di import Di, InjectableProperties
 from clearskies.di.additional_config import AdditionalConfig
 from clearskies.di.di import request_bindings
@@ -15,10 +17,18 @@ if TYPE_CHECKING:
     from clearskies.endpoint_group import EndpointGroup
 
 
-class Context:
-    """Context: a flexible way to connect applications to hosting strategies."""
+class Context(Configurable):
+    """
+    Context: a flexible way to connect applications to hosting strategies.
 
-    di: Di = None  # type: ignore[assignment]  # always set in __init__
+    Like other configurable classes, the constructor only stores and validates its arguments.  The dependency
+    injection container is built the first time something needs it, so a subclass can add its own settings
+    by declaring them as configs and decorating its `__init__` with `parameters_to_properties`, without
+    forwarding every argument to this constructor.
+    """
+
+    _di: Di | None = None
+    _di_lock = threading.Lock()
 
     """
     The application to execute.
@@ -27,7 +37,16 @@ class Context:
     standard or defined dependencies and should return the desired response.  It can also raise any exception from
     exceptions.
     """
-    application: Callable | Endpoint | EndpointGroup
+    application = configs.Any(required=True)
+
+    classes = configs.Any(default=[])
+    modules = configs.Any(default=[])
+    bindings = configs.Any(default={})
+    additional_configs = configs.Any(default=[])
+    class_overrides = configs.Any(default={})
+    overrides = configs.Any(default={})
+    now = configs.Any(default=None)
+    utcnow = configs.Any(default=None)
 
     """
     Switch to routing based on the request body rather than a URL
@@ -37,7 +56,7 @@ class Context:
     to specify a key in the request data that should be used for the URL.  You can also pass the URL in when you call the context,
     in most cases.
     """
-    route_from_request_data: bool = False
+    route_from_request_data = configs.Boolean(default=False)
 
     """
     Specify the key in the request data that should be used as the URL when processing the request
@@ -45,8 +64,9 @@ class Context:
     If you set `route_from_request_data` to True, but don't set a request data route key, then you have to provide the URL
     when you invoke the context.
     """
-    request_data_route_key: str = ""
+    request_data_route_key = configs.String(default="")
 
+    @decorators.parameters_to_properties
     def __init__(
         self,
         application: Callable | Endpoint | EndpointGroup,
@@ -61,19 +81,24 @@ class Context:
         route_from_request_data: bool = False,
         request_data_route_key: str = "",
     ):
-        self.di = Di(
-            classes=classes,
-            modules=modules,
-            bindings=bindings,
-            additional_configs=additional_configs,
-            class_overrides=class_overrides,
-            overrides=overrides,
-            now=now,
-            utcnow=utcnow,
-        )
-        self.application = application
-        self.route_from_request_data = route_from_request_data
-        self.request_data_route_key = request_data_route_key
+        self.finalize_and_validate_configuration()
+
+    @property
+    def di(self) -> Di:
+        if self._di is None:
+            with self._di_lock:
+                if self._di is None:
+                    self._di = Di(
+                        classes=self.classes,
+                        modules=self.modules,
+                        bindings=self.bindings,
+                        additional_configs=self.additional_configs,
+                        class_overrides=self.class_overrides,
+                        overrides=self.overrides,
+                        now=self.now,
+                        utcnow=self.utcnow,
+                    )
+        return self._di
 
     def execute_application(self, input_output: InputOutput):
         if self.route_from_request_data:
